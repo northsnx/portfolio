@@ -1,0 +1,28 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isPortfolioAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/portfolioAdmins/$(request.auth.uid));
+    }
+
+    match /portfolioAdmins/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+    }
+
+    match /portfolio/{language} {
+      allow get: if language in ['en', 'th'];
+      allow create, update: if language in ['en', 'th'] && isPortfolioAdmin();
+
+      match /{section}/{item} {
+        function isPortfolioSection() {
+          return language in ['en', 'th']
+            && section in ['skills', 'company', 'education', 'projects', 'certificates', 'contacts'];
+        }
+
+        allow read: if isPortfolioSection();
+        allow write: if isPortfolioSection() && isPortfolioAdmin();
+      }
+    }
+  }
+}

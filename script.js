@@ -2,25 +2,24 @@
 //  script.js  —  Firebase Firestore Realtime Edition (onSnapshot)
 // ============================================================
 
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getFirestore, doc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
-import { collection, getDocs } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
-import { query, orderBy } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { db } from "./firebase.js";
+import { collection, doc, onSnapshot, orderBy, query } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
-// ─── 🔥 Firebase Config (แก้ตรงนี้) ────────────────────────
-const firebaseConfig = {
-  apiKey: "AIzaSyBJCPSj8_ri7hac9tXsARk8Jetct4YhBPI",
-  authDomain: "protfolio-northsnx.firebaseapp.com",
-  projectId: "protfolio-northsnx",
-  storageBucket: "protfolio-northsnx.firebasestorage.app",
-  messagingSenderId: "490217881335",
-  appId: "1:490217881335:web:585273d0961d3653921df2",
-  measurementId: "G-Q9Q0GM1ND5"
-};
-// ────────────────────────────────────────────────────────────
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+}
 
-const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
+function safeURL(value, protocols = ["https:", "http:"]) {
+  if (typeof value !== "string" || !value.trim() || value.trim() === "-") return "";
+  try {
+    const url = new URL(value, document.baseURI);
+    return protocols.includes(url.protocol) ? url.href : "";
+  } catch {
+    return "";
+  }
+}
 
 // ─── Scroll animation ────────────────────────────────────────
 const sections = document.querySelectorAll('.scroll-section');
@@ -49,7 +48,7 @@ backToTopBtn?.addEventListener('click', () => {
 // ─── Main ────────────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", () => {
 
-  let currentLang = localStorage.getItem("lang") || "en";
+  let currentLang = localStorage.getItem("lang") === "th" ? "th" : "en";
   let dataJSON = {};
 
   // ── Modal open/close with background scroll lock ──────────
@@ -115,59 +114,46 @@ document.addEventListener("DOMContentLoaded", () => {
     lastScrollY = window.scrollY;
   });
 
-  // ── 🔥 Realtime listener จาก Firestore ───────────────────
-  onSnapshot(doc(db, "portfolio", currentLang), (docSnap) => {
-    if (docSnap.exists()) {
-      const baseData = docSnap.data();
-      loadSubcollections(baseData);
-    }
-  });
+  let unsubscribe = [];
 
-  async function loadSubcollections(baseData) {
-    const [skillsSnap, educationSnap, experienceSnap, projectsSnap, certSnap, contactSnap] = await Promise.all([
-      getDocs(query(
-        collection(db, "portfolio", currentLang, "skills"),
-        orderBy("id", "asc")
-      )),
-
-      getDocs(query(
-        collection(db, "portfolio", currentLang, "education"),
-        orderBy("id", "desc")
-      )),
-
-      getDocs(query(
-        collection(db, "portfolio", currentLang, "company"),
-        orderBy("id", "desc")
-      )),
-
-      getDocs(query(
-        collection(db, "portfolio", currentLang, "projects"),
-        orderBy("order", "desc")
-      )),
-
-      getDocs(query(
-        collection(db, "portfolio", currentLang, "certificates"),
-        orderBy("order", "desc")
-      )),
-
-      getDocs(collection(db, "portfolio", currentLang, "contacts"))
-    ]);
-
-    const data = {
-      ...baseData,
-      skill: skillsSnap.docs.map(doc => doc.data()),
-      education: educationSnap.docs.map(doc => doc.data()),
-      experience: experienceSnap.docs.map(doc => doc.data()),
-      projects: projectsSnap.docs.map(doc => doc.data()),
-      certificate: certSnap.docs.map(doc => doc.data()),
-      contact: contactSnap.docs.map(doc => doc.data())
+  function listenToPortfolio() {
+    unsubscribe.forEach(stop => stop());
+    const lang = currentLang;
+    const profile = doc(db, "portfolio", lang);
+    const portfolioSections = [
+      ["skills", "skill", "id", "asc"],
+      ["education", "education", "id", "desc"],
+      ["company", "experience", "id", "desc"],
+      ["projects", "projects", "order", "desc"],
+      ["certificates", "certificate", "order", "desc"],
+      ["contacts", "contact"]
+    ];
+    let baseData;
+    const lists = {};
+    const render = () => {
+      if (lang !== currentLang || !baseData || Object.keys(lists).length !== portfolioSections.length) return;
+      dataJSON[lang] = { ...baseData, ...lists };
+      renderContent();
+      document.getElementById("loading-screen")?.classList.add("hide");
     };
-
-    dataJSON[currentLang] = data;
-    renderContent();
-
-    document.getElementById("loading-screen")?.classList.add("hide");
+    const onError = error => {
+      console.error("Failed to load portfolio", error);
+      document.getElementById("loading-screen")?.classList.add("hide");
+    };
+    unsubscribe = [onSnapshot(profile, snapshot => {
+      baseData = snapshot.data() ?? {};
+      render();
+    }, onError)];
+    for (const [section, key, field, direction] of portfolioSections) {
+      const ref = collection(profile, section);
+      unsubscribe.push(onSnapshot(field ? query(ref, orderBy(field, direction)) : ref, snapshot => {
+        lists[key] = snapshot.docs.map(row => row.data());
+        render();
+      }, onError));
+    }
   }
+
+  listenToPortfolio();
 
   // ── Render ────────────────────────────────────────────────
   function renderContent() {
@@ -176,11 +162,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
     document.getElementById("intro-quote").innerText = data.quote || "";
     document.getElementById("intro-quote2").innerText = data.quote2 || "";
-    document.getElementById("hero-image").src = data.image;
-    document.getElementById("hero-name").innerText = data.hero.name;
-    document.getElementById("hero-edu").innerText = data.hero.edu;
-    document.getElementById("about-text").innerText = data.hero.about || "";
-    document.getElementById("about-text2").innerText = data.hero.about2 || "";
+    document.getElementById("hero-image").setAttribute("src", safeURL(data.image));
+    document.getElementById("hero-name").innerText = data.hero?.name ?? "";
+    document.getElementById("hero-edu").innerText = data.hero?.edu ?? "";
+    document.getElementById("about-text").innerText = data.hero?.about || "";
+    document.getElementById("about-text2").innerText = data.hero?.about2 || "";
 
     // Skills
     const skillsContainer = document.getElementById("skills-list");
@@ -188,7 +174,7 @@ document.addEventListener("DOMContentLoaded", () => {
     data.skill.forEach(skill => {
       const div = document.createElement("div");
       div.className = "skill";
-      div.innerHTML = `<i class="${skill.icon}"></i> ${skill.name}`;
+      div.innerHTML = `<i class="${escapeHTML(skill.icon)}"></i> ${escapeHTML(skill.name)}`;
       skillsContainer.appendChild(div);
     });
 
@@ -209,23 +195,23 @@ document.addEventListener("DOMContentLoaded", () => {
 
           ${side === "left" ? `
             <div class="text-box">
-              <h3>${edu.name}</h3>
-              <p class="job">${edu.level}</p>
-              <p class="desc" style="padding: 0; margin: 0;">${edu.desc}</p>
-              <span>${edu.duration}</span>              
+              <h3>${escapeHTML(edu.name)}</h3>
+              <p class="job">${escapeHTML(edu.level)}</p>
+              <p class="desc" style="padding: 0; margin: 0;">${escapeHTML(edu.desc)}</p>
+              <span>${escapeHTML(edu.duration)}</span>
             </div>
             <div class="logo-box" >
-              <img src="${edu.img}" />
+              <img src="${escapeHTML(safeURL(edu.img))}" />
             </div>
           ` : `
             <div class="logo-box" >
-              <img src="${edu.img}" />
+              <img src="${escapeHTML(safeURL(edu.img))}" />
             </div>
             <div class="text-box">
-              <h3>${edu.name}</h3>
-              <p class="job">${edu.level}</p>
-              <p class="desc" style="padding: 0; margin: 0;">${edu.desc}</p>
-              <span>${edu.duration}</span>
+              <h3>${escapeHTML(edu.name)}</h3>
+              <p class="job">${escapeHTML(edu.level)}</p>
+              <p class="desc" style="padding: 0; margin: 0;">${escapeHTML(edu.desc)}</p>
+              <span>${escapeHTML(edu.duration)}</span>
             </div>
           `}
         </div>
@@ -250,23 +236,23 @@ document.addEventListener("DOMContentLoaded", () => {
 
           ${side === "left" ? `
             <div class="text-box">
-              <h3>${exp.name}</h3>
-              <p class="job">${exp.job}</p>
-              <span>${exp.duration}</span>              
-              <p class="desc">${exp.desc}</p>
+              <h3>${escapeHTML(exp.name)}</h3>
+              <p class="job">${escapeHTML(exp.job)}</p>
+              <span>${escapeHTML(exp.duration)}</span>
+              <p class="desc">${escapeHTML(exp.desc)}</p>
             </div>
             <div class="logo-box">
-              <img src="${exp.img}" />
+              <img src="${escapeHTML(safeURL(exp.img))}" />
             </div>
           ` : `
             <div class="logo-box">
-              <img src="${exp.img}" />
+              <img src="${escapeHTML(safeURL(exp.img))}" />
             </div>
             <div class="text-box">
-              <h3>${exp.name}</h3>
-              <p class="job">${exp.job}</p>
-              <span>${exp.duration}</span>
-              <p class="desc">${exp.desc}</p>
+              <h3>${escapeHTML(exp.name)}</h3>
+              <p class="job">${escapeHTML(exp.job)}</p>
+              <span>${escapeHTML(exp.duration)}</span>
+              <p class="desc">${escapeHTML(exp.desc)}</p>
             </div>
           `}
         </div>
@@ -298,7 +284,7 @@ document.addEventListener("DOMContentLoaded", () => {
             <div id="project-modal-tags" class="modal-tags-container"></div>
             <h2>// Keyword</h2>
             <div id="project-modal-keyword" class="modal-key-grid"></div>
-            <a id="project-modal-link" class="modal-link-btn" title="Click to Preview" target="_blank">
+            <a id="project-modal-link" class="modal-link-btn" title="Click to Preview" target="_blank" rel="noopener noreferrer">
               <i class="fas fa-external-link-alt"></i> View Project
             </a>
           </div>
@@ -316,41 +302,42 @@ document.addEventListener("DOMContentLoaded", () => {
     const projectModalKeyword = document.getElementById("project-modal-keyword");
     projectModal.querySelector(".modal-media").onclick = () => openLightbox(projectModalImg.src);
 
-    const oldClose = document.getElementById("project-modal-close");
-    const newClose = oldClose.cloneNode(true);
-    oldClose.replaceWith(newClose);
-    newClose.addEventListener("click", () => closeModal(projectModal));
-    window.addEventListener("click", e => {
-      if (e.target === projectModal) closeModal(projectModal);
-    });
+    document.getElementById("project-modal-close").onclick = () => closeModal(projectModal);
+    projectModal.onclick = event => {
+      if (event.target === projectModal) closeModal(projectModal);
+    };
 
     data.projects
       .filter(project => project.isEnabled === true)
       .forEach(project => {
         const card = document.createElement("div");
         card.className = "project-card";
-        let tagsHTML = project.tags.length > 3
-          ? project.tags.slice(0, 3).map(t => `<span class="tags">${t}</span>`).join('') +
-          `<span class="tags more">+${project.tags.length - 3} more</span>`
-          : project.tags.map(t => `<span class="tags">${t}</span>`).join('');
+        const tags = Array.isArray(project.tags) ? project.tags : [];
+        const tagsHTML = tags.length > 3
+          ? tags.slice(0, 3).map(t => `<span class="tags">${escapeHTML(t)}</span>`).join('') +
+          `<span class="tags more">+${tags.length - 3} more</span>`
+          : tags.map(t => `<span class="tags">${escapeHTML(t)}</span>`).join('');
         card.innerHTML = `
-        <img src="${project.img}" alt="${project.name}"/>
+        <img src="${escapeHTML(safeURL(project.img))}" alt="${escapeHTML(project.name)}"/>
         <div class="project-card-container">
-          <h3>${project.name}</h3>
-          <div class="clamp-3">${project["desc-full"] || project.desc}</div>
+          <h3>${escapeHTML(project.name)}</h3>
+          <div class="clamp-3">${escapeHTML(project["desc-full"] || project.desc)}</div>
           <div class="tags-container" style="padding-top:10px;">
             ${tagsHTML}
           </div>
         </div>`;
         card.addEventListener("click", () => {
-          projectModalImg.src = project.img;
-          projectModalBg.style.backgroundImage = `url(${project.img})`;
+          projectModalImg.setAttribute("src", safeURL(project.img));
+          projectModalBg.style.backgroundImage = `url(${JSON.stringify(safeURL(project.img))})`;
           projectModalTitle.textContent = project.name;
-          projectModalTags.innerHTML = project.tags.map(t => `<span class="modal-tags">${t}</span>`).join('');
-          projectModalDesc.innerHTML = project["desc-full"] || project.desc || "";
-          projectModalLink.href = project.link;
+          projectModalTags.innerHTML = tags.map(t => `<span class="modal-tags">${escapeHTML(t)}</span>`).join('');
+          projectModalDesc.textContent = project["desc-full"] || project.desc || "";
+          const projectURL = safeURL(project.link);
+          projectModalLink.hidden = !projectURL;
+          if (projectURL) projectModalLink.href = projectURL;
+          else projectModalLink.removeAttribute("href");
           projectModalKeyword.innerHTML = Array.isArray(project.keyword)
-            ? project.keyword.map(k => `<div class="modal-key-container"><h4>${k.title}</h4><p>${k.desc}</p></div>`).join('')
+            ? project.keyword.map(k => `<div class="modal-key-container"><h4>${escapeHTML(k.title)}</h4><p>${escapeHTML(k.desc)}</p></div>`).join('')
             : "";
           openModal(projectModal);
         });
@@ -407,28 +394,25 @@ document.addEventListener("DOMContentLoaded", () => {
     const certificateModalID = document.getElementById("certificate-modal-id");
     certificateModal.querySelector(".modal-media").onclick = () => openLightbox(certificateModalImg.src);
 
-    const oldCertClose = document.getElementById("certificate-modal-close");
-    const newCertClose = oldCertClose.cloneNode(true);
-    oldCertClose.replaceWith(newCertClose);
-    newCertClose.addEventListener("click", () => closeModal(certificateModal));
-    window.addEventListener("click", e => {
-      if (e.target === certificateModal) closeModal(certificateModal);
-    });
+    document.getElementById("certificate-modal-close").onclick = () => closeModal(certificateModal);
+    certificateModal.onclick = event => {
+      if (event.target === certificateModal) closeModal(certificateModal);
+    };
 
     data.certificate.forEach(cert => {
       const card = document.createElement("div");
       card.className = "certificate-card";
       card.innerHTML = `
-        <img src="${cert.img}" alt="${cert.name}"/>
+        <img src="${escapeHTML(safeURL(cert.img))}" alt="${escapeHTML(cert.name)}"/>
         <div class="certificate-card-container">
-          <h3>${cert.name}</h3>
-          <h4>${cert.company}</h4>
-          <p>Issued on: ${cert.issued}</p>
-          <p>Expires on: ${cert.expires}</p>
+          <h3>${escapeHTML(cert.name)}</h3>
+          <h4>${escapeHTML(cert.company)}</h4>
+          <p>Issued on: ${escapeHTML(cert.issued)}</p>
+          <p>Expires on: ${escapeHTML(cert.expires)}</p>
         </div>`;
       card.addEventListener("click", () => {
-        certificateModalImg.src = cert.img;
-        certificateModalBg.style.backgroundImage = `url(${cert.img})`;
+        certificateModalImg.setAttribute("src", safeURL(cert.img));
+        certificateModalBg.style.backgroundImage = `url(${JSON.stringify(safeURL(cert.img))})`;
         certificateModalName.textContent = cert.name;
         certificateModalCompany.textContent = cert.company;
         certificateModalIssued.textContent = cert.issued;
@@ -447,15 +431,15 @@ document.addEventListener("DOMContentLoaded", () => {
       card.className = "contact-card";
       card.innerHTML = `
         <div class="contact-card-top">
-          <i class="${contact.icon}"></i>
+          <i class="${escapeHTML(contact.icon)}"></i>
           <div class="contact-card-info">
-            <h3>${contact.name}</h3>
-            <p>${contact.desc}</p>
+            <h3>${escapeHTML(contact.name)}</h3>
+            <p>${escapeHTML(contact.desc)}</p>
           </div>
         </div>
         <div class="contact-card-footer">
-          <a class="contact-btn" href="${contact.link}" target="_blank">
-            <i class="fas fa-external-link-alt"></i><span>${contact.btn}</span>
+          <a class="contact-btn" href="${escapeHTML(safeURL(contact.link, ["https:", "http:", "mailto:", "tel:"]))}" target="_blank" rel="noopener noreferrer">
+            <i class="fas fa-external-link-alt"></i><span>${escapeHTML(contact.btn)}</span>
           </a>
         </div>`;
       contactContainer.appendChild(card);
@@ -465,7 +449,10 @@ document.addEventListener("DOMContentLoaded", () => {
   // Language switcher
   document.querySelectorAll(".lang-btn").forEach(btn => {
     btn.addEventListener("click", () => {
-      currentLang = btn.dataset.lang;
+      if (btn.dataset.lang !== currentLang) {
+        currentLang = btn.dataset.lang;
+        listenToPortfolio();
+      }
       localStorage.setItem("lang", currentLang);
       renderContent();
       document.querySelectorAll(".lang-btn").forEach(b => {

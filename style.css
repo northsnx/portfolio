@@ -1375,3 +1375,10 @@ footer {
     display: none;
   }
 }
+#project-modal-link[hidden] {
+    display: none;
+}
+
+#project-modal-desc, .project-card .clamp-3 {
+    white-space: pre-line;
+}
